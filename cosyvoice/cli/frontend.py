@@ -38,7 +38,7 @@ class CosyVoiceFrontEnd:
                  allowed_special: str = 'all'):
         self.tokenizer = get_tokenizer()
         self.feat_extractor = feat_extractor
-        self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        self.device = torch.device('cuda' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() and os.environ.get('COSYVOICE_DEVICE', 'mps') != 'cpu' else 'cpu'))
         option = onnxruntime.SessionOptions()
         option.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         option.intra_op_num_threads = 1
@@ -64,12 +64,13 @@ class CosyVoiceFrontEnd:
             logging.info('use ttsfrd frontend')
         except:
             try:
+                if os.environ.get('COSYVOICE_SKIP_WETEXT', '1') == '1':
+                    raise RuntimeError('skip wetext')
                 from wetext import Normalizer as ZhNormalizer
-                from wetext import Normalizer as EnNormalizer
                 self.zh_tn_model = ZhNormalizer(remove_erhua=False)
-                self.en_tn_model = EnNormalizer()
+                self.en_tn_model = self.zh_tn_model
                 self.text_frontend = 'wetext'
-                logging.info('use wetext frontend')
+                logging.info('use wetext frontend (zh)')
             except:
                 self.text_frontend = ''
                 logging.info('no frontend is avaliable')

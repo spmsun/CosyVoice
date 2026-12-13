@@ -33,7 +33,7 @@ class CosyVoiceModel:
                  flow: torch.nn.Module,
                  hift: torch.nn.Module,
                  fp16: bool = False):
-        self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        self.device = torch.device('cuda' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() and os.environ.get('COSYVOICE_DEVICE', 'mps') != 'cpu' else 'cpu'))
         self.llm = llm
         self.flow = flow
         self.hift = hift
@@ -67,10 +67,11 @@ class CosyVoiceModel:
         self.llm.to(self.device).eval()
         self.flow.load_state_dict(torch.load(flow_model, map_location=self.device, weights_only=True), strict=True)
         self.flow.to(self.device).eval()
-        # in case hift_model is a hifigan model
-        hift_state_dict = {k.replace('generator.', ''): v for k, v in torch.load(hift_model, map_location=self.device, weights_only=True).items()}
+        # Keep HiFi-GAN vocoder on CPU when running on MPS to avoid float64/STFT unsupported ops
+        hift_dev = torch.device('cpu') if self.device.type == 'mps' else self.device
+        hift_state_dict = {k.replace('generator.', ''): v for k, v in torch.load(hift_model, map_location=hift_dev, weights_only=True).items()}
         self.hift.load_state_dict(hift_state_dict, strict=True)
-        self.hift.to(self.device).eval()
+        self.hift.to(hift_dev).eval()
 
     def load_jit(self, llm_text_encoder_model, llm_llm_model, flow_encoder_model):
         llm_text_encoder = torch.jit.load(llm_text_encoder_model, map_location=self.device)
@@ -249,7 +250,7 @@ class CosyVoice2Model(CosyVoiceModel):
                  flow: torch.nn.Module,
                  hift: torch.nn.Module,
                  fp16: bool = False):
-        self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        self.device = torch.device('cuda' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() and os.environ.get('COSYVOICE_DEVICE', 'mps') != 'cpu' else 'cpu'))
         self.llm = llm
         self.flow = flow
         self.hift = hift
@@ -401,7 +402,7 @@ class CosyVoice3Model(CosyVoice2Model):
                  flow: torch.nn.Module,
                  hift: torch.nn.Module,
                  fp16: bool = False):
-        self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        self.device = torch.device('cuda' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() and os.environ.get('COSYVOICE_DEVICE', 'mps') != 'cpu' else 'cpu'))
         self.llm = llm
         self.flow = flow
         self.hift = hift
@@ -444,7 +445,8 @@ class CosyVoice3Model(CosyVoice2Model):
             if speed != 1.0:
                 assert token_offset == 0 and finalize is True, 'speed change only support non-stream inference mode'
                 tts_mel = F.interpolate(tts_mel, size=int(tts_mel.shape[2] / speed), mode='linear')
-            tts_speech, _ = self.hift.inference(speech_feat=tts_mel, finalize=finalize)
+            hift_dev = next(self.hift.parameters()).device
+            tts_speech, _ = self.hift.inference(speech_feat=tts_mel.to(hift_dev), finalize=finalize)
             tts_speech = tts_speech[:, self.hift_cache_dict[uuid]['speech_offset']:]
             self.hift_cache_dict[uuid]['speech_offset'] += tts_speech.shape[1]
         return tts_speech
